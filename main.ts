@@ -12,6 +12,11 @@ namespace keypad4x4 {
     ]
 
     let lastKey = ""
+    let ouvintes: ((key: string) => void)[] = []
+    let lendo = false
+    let varrendo = false
+    let digitandoSenha = false
+    let senhaRegistrada = ""
 
     //% block="iniciar keypad linhas %r1 %r2 %r3 %r4 colunas %c1 %c2 %c3 %c4"
     export function init(
@@ -21,7 +26,11 @@ namespace keypad4x4 {
 
         rows = [r1, r2, r3, r4]
         cols = [c1, c2, c3, c4]
+        prepararPinos()
+    }
 
+    // linhas são saídas em nível alto; colunas são entradas com pull-up
+    function prepararPinos(): void {
         for (let r of rows) {
             pins.digitalWritePin(r, 1)
         }
@@ -36,6 +45,8 @@ namespace keypad4x4 {
         let temp = rows
         rows = cols
         cols = temp
+        // depois da troca, quem era saída vira entrada
+        prepararPinos()
     }
 
     //% block="definir layout padrão"
@@ -53,7 +64,18 @@ namespace keypad4x4 {
         keys = k
     }
 
+    // só um programa por vez pode mexer nos pinos do teclado
     function scanKey(): string {
+        if (varrendo || rows.length < 4 || cols.length < 4) {
+            return ""
+        }
+        varrendo = true
+        let tecla = lerPinos()
+        varrendo = false
+        return tecla
+    }
+
+    function lerPinos(): string {
 
         for (let i = 0; i < 4; i++) {
 
@@ -65,7 +87,10 @@ namespace keypad4x4 {
 
                     basic.pause(150)
 
-                    while (pins.digitalReadPin(cols[j]) == 0) { }
+                    while (pins.digitalReadPin(cols[j]) == 0) {
+                        // a pausa deixa o resto do programa rodar com a tecla segurada
+                        basic.pause(10)
+                    }
 
                     pins.digitalWritePin(rows[i], 1)
                     return keys[i][j]
@@ -102,24 +127,95 @@ namespace keypad4x4 {
     //% block="quando tecla pressionada"
     export function onKeyPressed(handler: (key: string) => void) {
 
+        ouvintes.push(handler)
+
+        // um laço só lê o teclado e avisa todos os blocos "quando tecla pressionada"
+        if (lendo) {
+            return
+        }
+        lendo = true
+
         control.inBackground(function () {
             while (true) {
-                let k = scanKey()
-                if (k != "") {
-                    handler(k)
+                // enquanto a senha é digitada, as teclas vão só para a senha
+                if (!digitandoSenha) {
+                    let k = scanKey()
+                    if (k != "") {
+                        lastKey = k
+                        for (let avisar of ouvintes) {
+                            avisar(k)
+                        }
+                    }
                 }
                 basic.pause(50)
             }
         })
     }
+
+    // SENHA
+
+    // espera a pessoa digitar: # confirma e * apaga a última tecla
+    function lerSenha(): string {
+        while (digitandoSenha) {
+            basic.pause(50)
+        }
+        digitandoSenha = true
+        let digitada = ""
+        while (true) {
+            let k = scanKey()
+            if (k == "#") {
+                if (digitada.length > 0) {
+                    break
+                }
+            } else if (k == "*") {
+                digitada = digitada.substr(0, digitada.length - 1)
+            } else {
+                digitada += k
+            }
+            basic.pause(20)
+        }
+        digitandoSenha = false
+        return digitada
+    }
+
+    /**
+     * Registra a senha. Sem texto, espera a pessoa digitar no teclado e apertar #.
+     * @param senha senha fixa, opcional
+     */
+    //% block="registrar senha || fixa %senha"
+    //% expandableArgumentMode="toggle"
+    export function registrarSenha(senha?: string): void {
+        if (senha) {
+            senhaRegistrada = senha
+        } else {
+            senhaRegistrada = lerSenha()
+        }
+    }
+
+    /**
+     * Espera a pessoa digitar a senha e apertar #. Diz se é igual à registrada.
+     */
+    //% block="senha digitada está certa?"
+    export function senhaCerta(): boolean {
+        let digitada = lerSenha()
+        return senhaRegistrada != "" && digitada == senhaRegistrada
+    }
+
     let texto = ""
     let handler: (t: string) => void = null
+    let saidaIniciada = false
 
     // iniciar com função de saída
     //% block="função de saída"
+    export function iniciar(saida: (t: string) => void): void {
     export function iniciar(saida: (t: string) => void): boolean {
         texto = ""
         handler = saida
+
+        if (saidaIniciada) {
+            return
+        }
+        saidaIniciada = true
 
         keypad4x4.onKeyPressed(function (tecla: string) {
 
@@ -143,6 +239,7 @@ namespace keypad4x4 {
 
     // limpar manualmente
     //% block="limpar manualmente"
+    export function limpar(): void {
     export function limpar(): boolean {
         texto = ""
         if (handler) {
@@ -156,3 +253,6 @@ namespace keypad4x4 {
         return texto
     }
 }
+
+}
+
